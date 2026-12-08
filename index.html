@@ -150,6 +150,36 @@
     pointer-events: none;
   }
 
+  /* ---------- Backup & restore ---------- */
+  .settings-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 0 20px 6px;
+  }
+
+  .settings-bar .card-label { font-size: 10px; }
+
+  .settings-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .settings-actions .icon-btn { padding: 6px 10px; }
+
+  .csv-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
   /* ---------- Main ---------- */
   main { padding: 0 20px calc(120px + env(safe-area-inset-bottom)); }
 
@@ -1111,6 +1141,8 @@
 
   .toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
 
+  .toast.error { background: #7f1d1d; }
+
   .toast button {
     flex: none;
     border: 0;
@@ -1170,6 +1202,26 @@
         </svg>
       </div>
     </header>
+
+    <section class="settings-bar" aria-label="Backup and restore">
+      <span class="card-label">Backup &amp; restore</span>
+      <div class="settings-actions">
+        <button type="button" class="icon-btn" id="exportBackupBtn" aria-label="Export all data as a JSON backup" title="Export all data as a JSON backup">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>
+          </svg>
+          Export Backup
+        </button>
+        <button type="button" class="icon-btn" id="importBackupBtn" aria-label="Restore data from a JSON backup" title="Restore data from a JSON backup">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 15V3"/><path d="m17 8-5-5-5 5"/><path d="M5 21h14"/>
+          </svg>
+          Import Backup
+        </button>
+      </div>
+    </section>
+    <input type="file" id="backupFile" accept=".json,application/json" hidden>
+    <input type="file" id="csvFile" accept=".csv,text/csv" hidden>
 
     <main>
       <section class="balance-card" aria-label="Balance summary">
@@ -1248,12 +1300,20 @@
           <h2 id="txnHeading">Transactions</h2>
           <div class="head-actions">
             <span id="count"></span>
-            <button type="button" class="icon-btn" id="exportBtn" aria-label="Export visible transactions to CSV" title="Export visible transactions to CSV">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>
-              </svg>
-              CSV
-            </button>
+            <span class="csv-actions">
+              <button type="button" class="icon-btn" id="exportBtn" aria-label="Export visible transactions to CSV" title="Export visible transactions to CSV">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>
+                </svg>
+                Export CSV
+              </button>
+              <button type="button" class="icon-btn" id="importCsvBtn" aria-label="Import transactions from a CSV file" title="Import transactions from a CSV file">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 15V3"/><path d="m17 8-5-5-5 5"/><path d="M5 21h14"/>
+                </svg>
+                Import CSV
+              </button>
+            </span>
             <button type="button" class="link-btn" id="clearBtn" hidden>Clear</button>
           </div>
         </div>
@@ -1347,6 +1407,11 @@
   const CATEGORY_MAP = {};
   Object.values(CATEGORIES).flat().forEach((c) => { CATEGORY_MAP[c.id] = c; });
 
+  const CATEGORY_BY_NAME = { expense: {}, income: {} };
+  Object.entries(CATEGORIES).forEach(([type, list]) => {
+    list.forEach((c) => { CATEGORY_BY_NAME[type][c.name.toLowerCase()] = c.id; });
+  });
+
   const $ = (id) => document.getElementById(id);
   const els = {
     balance: $('balance'),
@@ -1358,6 +1423,11 @@
     count: $('count'),
     clearBtn: $('clearBtn'),
     exportBtn: $('exportBtn'),
+    importCsvBtn: $('importCsvBtn'),
+    csvFile: $('csvFile'),
+    exportBackupBtn: $('exportBackupBtn'),
+    importBackupBtn: $('importBackupBtn'),
+    backupFile: $('backupFile'),
     search: $('search'),
     searchClear: $('searchClear'),
     list: $('list'),
@@ -1970,9 +2040,10 @@
     });
   }
 
-  function showToast(message, actionLabel, action) {
+  function showToast(message, actionLabel, action, isError) {
     window.clearTimeout(toastTimer);
     els.toast.innerHTML = '';
+    els.toast.classList.toggle('error', Boolean(isError));
 
     const text = document.createElement('span');
     text.textContent = message;
@@ -2021,6 +2092,18 @@
     return /[",\r\n]/.test(safe) ? '"' + safe.replace(/"/g, '""') + '"' : safe;
   }
 
+  function downloadFile(content, filename, type) {
+    const blob = new Blob([content], { type });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
   function exportCsv() {
     const rows = visibleTransactions();
     if (!rows.length) {
@@ -2035,16 +2118,200 @@
     }
 
     const csv = lines.map((row) => row.map(csvEscape).join(',')).join('\r\n');
-    const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'pocket-' + todayISO() + '.csv';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+    downloadFile('\ufeff' + csv, 'pocket-' + todayISO() + '.csv', 'text/csv;charset=utf-8;');
     showToast('Exported ' + rows.length + ' ' + (rows.length === 1 ? 'transaction' : 'transactions'));
+  }
+
+  /* ---------- Backup & import ---------- */
+
+  function exportBackup() {
+    const backup = {
+      app: 'pocket-pro',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      transactions: state.transactions,
+      currency: state.currency,
+      budget: state.budget
+    };
+
+    downloadFile(
+      JSON.stringify(backup, null, 2),
+      'pocket-pro-backup-' + todayISO() + '.json',
+      'application/json'
+    );
+    showToast('Backup exported');
+  }
+
+  function parseBackup(text) {
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (err) {
+      return null;
+    }
+
+    if (!parsed || typeof parsed !== 'object') return null;
+    const source = Array.isArray(parsed.transactions)
+      ? parsed
+      : parsed.data && Array.isArray(parsed.data.transactions) ? parsed.data : null;
+    if (!source) return null;
+
+    const currency = CURRENCIES[source.currency] ? source.currency
+      : CURRENCIES[parsed.currency] ? parsed.currency
+      : 'INR';
+    const rawBudget = Number(source.budget);
+    const budget = Number.isFinite(rawBudget) && rawBudget > 0 ? Math.round(rawBudget * 100) / 100 : 0;
+    const transactions = source.transactions.map(sanitizeTxn).filter(Boolean);
+
+    if (source.transactions.length && !transactions.length) return null;
+
+    return {
+      transactions,
+      currency,
+      budget
+    };
+  }
+
+  function importBackupFile(file) {
+    const reader = new FileReader();
+
+    reader.onload = () => {
+      const restored = parseBackup(String(reader.result || ''));
+      if (!restored) {
+        showToast('Invalid backup file', null, null, true);
+        return;
+      }
+      if (!window.confirm('Replace all current data with backup? This cannot be undone.')) return;
+
+      state = restored;
+      lastDeleted = null;
+      els.currency.value = state.currency;
+      save();
+      render();
+      showToast('Backup restored · ' + state.transactions.length + ' transactions');
+    };
+
+    reader.onerror = () => showToast('Invalid backup file', null, null, true);
+    reader.readAsText(file);
+  }
+
+  function parseCsv(text) {
+    const rows = [];
+    let row = [];
+    let field = '';
+    let quoted = false;
+
+    for (let i = 0; i < text.length; i += 1) {
+      const ch = text[i];
+
+      if (quoted) {
+        if (ch === '"') {
+          if (text[i + 1] === '"') {
+            field += '"';
+            i += 1;
+          } else {
+            quoted = false;
+          }
+        } else {
+          field += ch;
+        }
+      } else if (ch === '"') {
+        quoted = true;
+      } else if (ch === ',') {
+        row.push(field);
+        field = '';
+      } else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && text[i + 1] === '\n') i += 1;
+        row.push(field);
+        rows.push(row);
+        row = [];
+        field = '';
+      } else {
+        field += ch;
+      }
+    }
+
+    if (field !== '' || row.length) {
+      row.push(field);
+      rows.push(row);
+    }
+
+    return rows.filter((cells) => cells.some((cell) => cell.trim() !== ''));
+  }
+
+  function csvValue(value) {
+    return String(value == null ? '' : value).trim().replace(/^'([=+\-@\t\r])/, '$1');
+  }
+
+  function categoryIdFor(type, name) {
+    return CATEGORY_BY_NAME[type][String(name).trim().toLowerCase()]
+      || (type === 'income' ? 'other-income' : 'other-expense');
+  }
+
+  function txnKey(t) {
+    return [t.date, Math.round(t.amount * 100), t.category, t.note.trim()].join('|');
+  }
+
+  function importCsvFile(file) {
+    const reader = new FileReader();
+
+    reader.onload = () => {
+      const rows = parseCsv(String(reader.result || '').replace(/^\ufeff/, ''));
+      if (!rows.length) {
+        showToast('Invalid CSV file', null, null, true);
+        return;
+      }
+
+      if (rows[0][0].trim().toLowerCase() === 'date') rows.shift();
+
+      const seen = new Set(state.transactions.map(txnKey));
+      let imported = 0;
+      let duplicates = 0;
+
+      for (const cells of rows) {
+        if (cells.length < 5) continue;
+
+        const type = cells[1].trim().toLowerCase();
+        if (type !== 'income' && type !== 'expense') continue;
+
+        const amount = parseAmount(cells[4]);
+        if (!Number.isFinite(amount) || amount <= 0) continue;
+
+        const date = cells[0].trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) continue;
+
+        const txn = {
+          id: uid(),
+          type,
+          amount: Math.round(amount * 100) / 100,
+          category: categoryIdFor(type, cells[2]),
+          note: csvValue(cells[3]).slice(0, 60),
+          date,
+          createdAt: Date.now()
+        };
+
+        const key = txnKey(txn);
+        if (seen.has(key)) {
+          duplicates += 1;
+          continue;
+        }
+
+        seen.add(key);
+        state.transactions.push(txn);
+        imported += 1;
+      }
+
+      lastDeleted = null;
+      save();
+      render();
+      showToast(
+        'Imported ' + imported + (imported === 1 ? ' transaction' : ' transactions')
+          + (duplicates ? ' · ' + duplicates + ' duplicates skipped' : '')
+      );
+    };
+
+    reader.onerror = () => showToast('Invalid CSV file', null, null, true);
+    reader.readAsText(file);
   }
 
   /* ---------- Events ---------- */
@@ -2079,6 +2346,24 @@
   });
 
   els.exportBtn.addEventListener('click', exportCsv);
+
+  els.importCsvBtn.addEventListener('click', () => els.csvFile.click());
+
+  els.csvFile.addEventListener('change', () => {
+    const file = els.csvFile.files && els.csvFile.files[0];
+    els.csvFile.value = '';
+    if (file) importCsvFile(file);
+  });
+
+  els.exportBackupBtn.addEventListener('click', exportBackup);
+
+  els.importBackupBtn.addEventListener('click', () => els.backupFile.click());
+
+  els.backupFile.addEventListener('change', () => {
+    const file = els.backupFile.files && els.backupFile.files[0];
+    els.backupFile.value = '';
+    if (file) importBackupFile(file);
+  });
 
   els.prevMonth.addEventListener('click', () => {
     viewMonth = shiftMonth(viewMonth, -1);
