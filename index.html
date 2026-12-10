@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="format-detection" content="telephone=no">
 <meta name="theme-color" content="#0b1220">
 <meta name="theme-color" content="#f2f5fa" media="(prefers-color-scheme: light)">
 <meta name="description" content="Pocket Pro — a personal finance tracker with budgets, expense charts, monthly reports and CSV export. Your data stays in your browser.">
@@ -11,10 +13,13 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Pocket Pro">
 <meta name="application-name" content="Pocket Pro">
+<meta name="msapplication-TileColor" content="#0b1220">
+<meta name="msapplication-TileImage" content="icons/icon-192.png">
 <title>Pocket Pro — Personal Finance Tracker</title>
 <link rel="manifest" href="manifest.json">
-<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💰</text></svg>">
 <style>
   :root {
@@ -2503,7 +2508,9 @@
 <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      navigator.serviceWorker.register('./sw.js', { scope: './' })
+        .then((registration) => registration.update().catch(() => {}))
+        .catch(() => {});
     });
   }
 </script>
