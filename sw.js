@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pocket-pro-v1';
+const CACHE_NAME = 'pocket-pro-v2';
 const APP_SHELL = [
   './',
   './index.html',
@@ -11,7 +11,8 @@ const APP_SHELL = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
+      // Cache entries independently so one missing asset cannot break offline install.
+      .then((cache) => Promise.all(APP_SHELL.map((url) => cache.add(url).catch(() => {}))))
       .then(() => self.skipWaiting())
   );
 });
@@ -37,13 +38,19 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
+          if (response && response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME)
+              .then((cache) => cache.put('./index.html', copy))
+              .catch(() => {});
+          }
           return response;
         })
         .catch(async () => {
           const cache = await caches.open(CACHE_NAME);
-          return (await cache.match('./index.html')) || (await cache.match('./')) || Response.error();
+          return (await cache.match('./index.html', { ignoreSearch: true }))
+            || (await cache.match('./', { ignoreSearch: true }))
+            || Response.error();
         })
     );
     return;
@@ -55,7 +62,9 @@ self.addEventListener('fetch', (event) => {
       return fetch(request).then((response) => {
         if (response && response.ok && response.type === 'basic') {
           const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          caches.open(CACHE_NAME)
+            .then((cache) => cache.put(request, copy))
+            .catch(() => {});
         }
         return response;
       }).catch(() => Response.error());
