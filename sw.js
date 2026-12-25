@@ -1,19 +1,26 @@
-const CACHE_NAME = 'pocket-pro-v1';
+const CACHE_NAME = 'pocket-pro-v2';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.json',
+  './icons/icon-180.png',
   './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/icon-180.png'
+  './icons/icon-512.png'
 ];
 
+// Navigation is network-first, but a hanging connection must not block startup.
+const NAV_TIMEOUT_MS = 4000;
+
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
-      .then(() => self.skipWaiting())
-  );
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    // Each entry is cached on its own: a single failed request (404, flaky host)
+    // must not abort the install and leave the app without offline support.
+    await Promise.all(
+      APP_SHELL.map((url) => cache.add(new Request(url, { cache: 'reload' })).catch(() => {}))
+    );
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (event) => {
@@ -34,31 +41,75 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
-          return response;
-        })
-        .catch(async () => {
-          const cache = await caches.open(CACHE_NAME);
-          return (await cache.match('./index.html')) || (await cache.match('./')) || Response.error();
-        })
-    );
+    event.respondWith(handleNavigate(request));
     return;
   }
 
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      if (cached) return cached;
-      return fetch(request).then((response) => {
-        if (response && response.ok && response.type === 'basic') {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-        }
-        return response;
-      }).catch(() => Response.error());
-    })
-  );
+  event.respondWith(handleAsset(request));
 });
+
+async function handleNavigate(request) {
+  const cache = await caches.open(CACHE_NAME);
+
+  try {
+    const response = await withTimeout(fetch(request), NAV_TIMEOUT_MS);
+    // Never store an error page as the app shell, otherwise it is served offline.
+    if (response && response.ok) {
+      await cache.put('./index.html', response.clone());
+      return response;
+    }
+  } catch (err) {
+    /* Offline or slow network: fall back to the cached shell below. */
+  }
+
+  return (await cache.match(request))
+    || (await cache.match('./index.html'))
+    || (await cache.match('./'))
+    || Response.error();
+}
+
+async function handleAsset(request) {
+  const cache = await caches.open(CACHE_NAME);
+  const cached = await cache.match(request);
+
+  if (cached) {
+    revalidate(cache, request);
+    return cached;
+  }
+
+  try {
+    const response = await fetch(request);
+    if (response && response.ok && response.type === 'basic') {
+      await cache.put(request, response.clone());
+    }
+    return response;
+  } catch (err) {
+    return Response.error();
+  }
+}
+
+function revalidate(cache, request) {
+  fetch(request)
+    .then((response) => {
+      if (response && response.ok && response.type === 'basic') {
+        return cache.put(request, response.clone());
+      }
+    })
+    .catch(() => {});
+}
+
+function withTimeout(promise, ms) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout')), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
