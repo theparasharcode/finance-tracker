@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pocket-pro-v1';
+const CACHE_NAME = 'pocket-pro-v2';
 const APP_SHELL = [
   './',
   './index.html',
@@ -26,6 +26,16 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+async function cachedIndex() {
+  const cache = await caches.open(CACHE_NAME);
+  return (await cache.match('./index.html')) || (await cache.match('./')) || Response.error();
+}
+
+function isAppShell(url) {
+  const scopePath = new URL(self.registration.scope).pathname;
+  return url.pathname === scopePath || url.pathname === scopePath + 'index.html';
+}
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
@@ -34,17 +44,20 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (request.mode === 'navigate') {
+    const shell = isAppShell(url);
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
+          // Error pages (offline proxy, 404/5xx) must never replace the cached
+          // shell, or the app stops opening offline for good.
+          if (!response || !response.ok) return shell ? cachedIndex() : response;
+          if (shell) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
+          }
           return response;
         })
-        .catch(async () => {
-          const cache = await caches.open(CACHE_NAME);
-          return (await cache.match('./index.html')) || (await cache.match('./')) || Response.error();
-        })
+        .catch(() => (shell ? cachedIndex() : Response.error()))
     );
     return;
   }
